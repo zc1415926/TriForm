@@ -138,6 +138,14 @@ const getFileTypeInfo = (extensions: string[]) => {
     return { icon: FileText, color: 'bg-amber-100 text-amber-600', label: '文件' };
 };
 
+interface CurrentStudent {
+    id: number;
+    name: string;
+    year: number;
+    grade: number;
+    class: number;
+}
+
 export default function SubmissionIndex() {
     const { years, success, error } = usePage<PageProps>().props;
     const renderCountRef = useRef(0);
@@ -148,19 +156,42 @@ export default function SubmissionIndex() {
         assignments: [] as { assignment_id: string; file: File | null; preview_image?: File }[],
     });
 
-    // 记住学生选择 - 从 localStorage 恢复
+    // 当前登录学生
+    const [currentStudent, setCurrentStudent] = useState<CurrentStudent | null>(null);
+
+    // 检查当前登录学生
     useEffect(() => {
-        const savedStudentId = localStorage.getItem('preferredStudentId');
-        const savedYear = localStorage.getItem('preferredYear');
-        
-        if (savedYear && years.includes(savedYear)) {
-            handleYearChange(savedYear).then(() => {
-                if (savedStudentId) {
-                    setData('student_id', savedStudentId);
-                    handleStudentChange(savedStudentId);
+        axios.get('/api/student/dashboard')
+            .then(response => {
+                if (response.data?.student) {
+                    const student = response.data.student;
+                    setCurrentStudent(student);
+                    // 自动选择年份和学生
+                    const studentYear = student.year.toString();
+                    if (years.includes(studentYear)) {
+                        setSelectedYear(studentYear);
+                        handleYearChange(studentYear).then(() => {
+                            setData('student_id', student.id.toString());
+                            handleStudentChange(student.id.toString());
+                        });
+                    }
+                }
+            })
+            .catch(() => {
+                // 未登录，尝试从 localStorage 恢复
+                const savedStudentId = localStorage.getItem('preferredStudentId');
+                const savedYear = localStorage.getItem('preferredYear');
+                
+                if (savedYear && years.includes(savedYear)) {
+                    setSelectedYear(savedYear);
+                    handleYearChange(savedYear).then(() => {
+                        if (savedStudentId) {
+                            setData('student_id', savedStudentId);
+                            handleStudentChange(savedStudentId);
+                        }
+                    });
                 }
             });
-        }
     }, []);
 
     // 记住学生选择 - 保存到 localStorage
@@ -172,6 +203,7 @@ export default function SubmissionIndex() {
 
     // 记住年份选择
     const handleYearChangeWithSave = async (year: string) => {
+        setSelectedYear(year);
         localStorage.setItem('preferredYear', year);
         await handleYearChange(year);
     };
@@ -213,6 +245,7 @@ export default function SubmissionIndex() {
     const [lessons, setLessons] = useState<Lesson[]>([]);
     const [assignments, setAssignments] = useState<Assignment[]>([]);
     const [selectedLesson, setSelectedLesson] = useState<Lesson | null>(null);
+    const [selectedYear, setSelectedYear] = useState<string>('');
     const [loading, setLoading] = useState(false);
 
     // 模态框状态
@@ -242,7 +275,7 @@ export default function SubmissionIndex() {
         try {
             // 加载学生
             const studentsRes = await axios.get('/api/submissions/students-by-year', { params: { year } });
-            setStudents(studentsRes.data);
+            setStudents(studentsRes.data.students || []);
 
             // 加载课时
             const lessonsRes = await axios.get('/api/submissions/lessons-by-year', { params: { year } });
@@ -492,53 +525,62 @@ export default function SubmissionIndex() {
                     </CardHeader>
                     <CardContent className="p-6">
                         <form onSubmit={handleSubmit} className="space-y-6">
-                            {/* 年份选择 */}
-                            <div className="space-y-2">
-                                <Label htmlFor="year" className="text-gray-700 font-medium">选择年份</Label>
-                                <Select onValueChange={handleYearChangeWithSave} disabled={loading}>
-                                    <SelectTrigger className="rounded-lg h-11 border-gray-200">
-                                        <SelectValue placeholder="请选择年份" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {years.map((year) => (
-                                            <SelectItem key={year} value={year}>
-                                                {year}年
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </div>
-
-                            {/* 学生选择 */}
-                            <div className="space-y-2">
-                                <Label htmlFor="student_id" className="text-gray-700 font-medium">选择学生</Label>
-                                {loading && students.length === 0 ? (
-                                    <div className="flex items-center gap-2 text-gray-400 py-3">
-                                        <div className="w-5 h-5 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                                        加载中...
-                                    </div>
-                                ) : (
-                                    <Select
-                                        value={data.student_id}
-                                        onValueChange={(value) => setData('student_id', value)}
-                                        disabled={loading || students.length === 0}
-                                    >
-                                        <SelectTrigger className="rounded-lg h-11 border-gray-200">
-                                            <SelectValue placeholder={students.length === 0 ? "请先选择年份" : "请选择学生"} />
-                                        </SelectTrigger>
+                            {/* 年份和学生选择 - 一行显示 */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                {/* 年份选择 */}
+                                <div className="space-y-2">
+                                    <Label htmlFor="year" className="text-gray-700 font-medium">选择年份</Label>
+                                                                    <Select value={selectedYear} onValueChange={handleYearChangeWithSave} disabled={loading}>
+                                                                        <SelectTrigger className="rounded-lg h-11 border-gray-200">
+                                                                            <SelectValue placeholder="请选择年份" />                                        </SelectTrigger>
                                         <SelectContent>
-                                            {students.map((student) => (
-                                                <SelectItem key={student.id} value={student.id.toString()}>
-                                                    {student.name}
+                                            {years.map((year) => (
+                                                <SelectItem key={year} value={year}>
+                                                    {year}年
                                                 </SelectItem>
                                             ))}
                                         </SelectContent>
                                     </Select>
-                                )}
+                                </div>
+
+                                {/* 学生选择 */}
+                                <div className="space-y-2">
+                                    <Label htmlFor="student_id" className="text-gray-700 font-medium">
+                                        选择学生
+                                        {currentStudent && (
+                                            <span className="ml-2 text-xs text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">
+                                                已登录: {currentStudent.name}
+                                            </span>
+                                        )}
+                                    </Label>
+                                    {loading && students.length === 0 ? (
+                                        <div className="flex items-center gap-2 text-gray-400 py-3">
+                                            <div className="w-5 h-5 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                                            加载中...
+                                        </div>
+                                    ) : (
+                                        <Select
+                                            value={data.student_id}
+                                            onValueChange={(value) => setData('student_id', value)}
+                                            disabled={loading || students.length === 0}
+                                        >
+                                            <SelectTrigger className="rounded-lg h-11 border-gray-200">
+                                                <SelectValue placeholder={students.length === 0 ? "请先选择年份" : "请选择学生"} />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {students.map((student) => (
+                                                    <SelectItem key={student.id} value={student.id.toString()}>
+                                                        {student.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    )}
+                                </div>
                             </div>
 
-                            {/* 课时选择 - 卡片式展示 */}
-                            <div className="space-y-3">
+                            {/* 课时选择 - 下拉框 */}
+                            <div className="space-y-2">
                                 <Label className="text-gray-700 font-medium flex items-center gap-2">
                                     <BookOpen className="w-4 h-4 text-indigo-500" />
                                     选择课时
@@ -549,45 +591,25 @@ export default function SubmissionIndex() {
                                         加载中...
                                     </div>
                                 ) : lessons.length > 0 ? (
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                        {lessons.map((lesson) => (
-                                            <div
-                                                key={lesson.id}
-                                                onClick={() => handleLessonChange(lesson.id.toString())}
-                                                className={`cursor-pointer rounded-xl p-4 border-2 transition-all hover:scale-[1.02] ${
-                                                    selectedLesson?.id === lesson.id
-                                                        ? 'border-indigo-500 bg-indigo-50 shadow-md'
-                                                        : 'border-gray-200 bg-white hover:border-indigo-300 hover:shadow-sm'
-                                                }`}
-                                            >
-                                                <div className="flex items-start gap-3">
-                                                    <div className={`w-12 h-12 rounded-lg flex items-center justify-center flex-shrink-0 ${
-                                                        selectedLesson?.id === lesson.id
-                                                            ? 'bg-indigo-500 text-white'
-                                                            : 'bg-indigo-100 text-indigo-600'
-                                                    }`}>
-                                                        <BookOpen className="w-6 h-6" />
-                                                    </div>
-                                                    <div className="flex-1 min-w-0">
-                                                        <h3 className="font-semibold text-gray-900 truncate">{lesson.name}</h3>
-                                                        <p className="text-sm text-gray-500 mt-1">
-                                                            {lesson.assignments?.length || 0} 个作业
-                                                        </p>
-                                                        {selectedLesson?.id === lesson.id && (
-                                                            <div className="flex items-center gap-1 text-indigo-600 text-xs mt-2">
-                                                                <CheckCircle2 className="w-3 h-3" />
-                                                                已选择
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
+                                    <Select
+                                        value={selectedLesson?.id?.toString() || ''}
+                                        onValueChange={(value) => handleLessonChange(value)}
+                                    >
+                                        <SelectTrigger className="rounded-lg h-11 border-gray-200">
+                                            <SelectValue placeholder="请选择课时" />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {lessons.map((lesson) => (
+                                                <SelectItem key={lesson.id} value={lesson.id.toString()}>
+                                                    {lesson.name} ({lesson.assignments?.length || 0} 个作业)
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
                                 ) : (
-                                    <div className="text-center py-8 bg-gray-50 rounded-xl border-2 border-dashed border-gray-200">
-                                        <BookOpen className="w-12 h-12 text-gray-300 mx-auto mb-2" />
-                                        <p className="text-gray-500">请先选择年份</p>
+                                    <div className="text-center py-6 bg-gray-50 rounded-xl border-2 border-dashed border-gray-200">
+                                        <BookOpen className="w-10 h-10 text-gray-300 mx-auto mb-2" />
+                                        <p className="text-gray-500 text-sm">请先选择年份</p>
                                     </div>
                                 )}
                             </div>

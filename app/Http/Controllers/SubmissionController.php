@@ -120,9 +120,9 @@ class SubmissionController extends Controller
         // 返回指定年份的学生列表
         $students = \App\Models\Student::where('year', $year)
             ->orderBy('name')
-            ->get(['id', 'name']);
+            ->get(['id', 'name', 'grade', 'class']);
 
-        return response()->json($students);
+        return response()->json(['students' => $students]);
     }
 
     public function getLessonsByYear(Request $request): \Illuminate\Http\JsonResponse
