@@ -27,6 +27,7 @@ Route::middleware(['web'])->group(function () {
         Route::get('/submissions-by-assignment', [SubmissionController::class, 'getSubmissionsByAssignment'])->name('submissions-by-assignment');
         Route::get('/all', [SubmissionController::class, 'getAllSubmissions'])->name('all');
         Route::post('/{id}/like', [SubmissionController::class, 'likeSubmission'])->name('like');
+        Route::get('/count', [SubmissionController::class, 'getSubmissionCount'])->name('count');
     });
 
     // 学生相关 API

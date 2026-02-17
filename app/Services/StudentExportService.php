@@ -53,8 +53,14 @@ class StudentExportService
         $row = 2;
         foreach ($students as $student) {
             $submissions = $student->submissions;
-            $totalSubmissions = $submissions->count();
-            $totalScore = $submissions->sum('score') ?? 0;
+            // 按作业分组取最高分
+            $bestScores = $submissions->whereNotNull('score')
+                ->groupBy('assignment_id')
+                ->map(function ($assignmentSubmissions) {
+                    return $assignmentSubmissions->max('score');
+                });
+            $totalSubmissions = $submissions->groupBy('assignment_id')->count();
+            $totalScore = $bestScores->sum() ?? 0;
 
             $sheet->setCellValue('A'.$row, $student->name);
             $sheet->setCellValue('B'.$row, $this->gradeMap[$student->grade] ?? '未知');

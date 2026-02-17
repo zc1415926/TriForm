@@ -41,9 +41,14 @@ class StudentController extends Controller
         }
 
         $students = $query->latest()->get()->map(function (Student $student): array {
-            $scores = $student->submissions->pluck('score')->filter();
-            $totalScore = $scores->sum();
-            $totalSubmissions = $student->submissions->count();
+            // 按作业分组取最高分
+            $bestScores = $student->submissions->whereNotNull('score')
+                ->groupBy('assignment_id')
+                ->map(function ($assignmentSubmissions) {
+                    return $assignmentSubmissions->max('score');
+                });
+            $totalScore = $bestScores->sum();
+            $totalSubmissions = $student->submissions->groupBy('assignment_id')->count();
 
             return [
                 'id' => $student->id,
@@ -125,10 +130,20 @@ class StudentController extends Controller
             ],
             'submissions' => $submissions,
             'stats' => [
-                'total_submissions' => $submissions->count(),
-                'scored_submissions' => $submissions->whereNotNull('score')->count(),
-                'total_score' => $submissions->sum('score') ?? 0,
-                'avg_score' => (float) ($submissions->whereNotNull('score')->avg('score') ?? 0),
+                'total_submissions' => $submissions->groupBy('assignment_id')->count(),
+                'scored_submissions' => $submissions->whereNotNull('score')->groupBy('assignment_id')->count(),
+                'total_score' => $submissions->whereNotNull('score')
+                    ->groupBy('assignment_id')
+                    ->sum(function ($assignmentSubmissions) {
+                        return $assignmentSubmissions->max('score');
+                    }) ?? 0,
+                'avg_score' => (float) ($submissions->whereNotNull('score')->groupBy('assignment_id')->count() > 0
+                    ? $submissions->whereNotNull('score')
+                        ->groupBy('assignment_id')
+                        ->avg(function ($assignmentSubmissions) {
+                            return $assignmentSubmissions->max('score');
+                        })
+                    : 0),
             ],
         ]);
     }

@@ -293,22 +293,21 @@ class DatabaseSeeder extends Seeder
                         $fileSize = strlen($content);
                     }
 
-                    // 3. 创建提交记录
-                    Submission::firstOrCreate(
-                        [
+                    // 3. 创建提交记录（可能多次）
+                    $submitCount = rand(1, 3); // 随机 1-3 次提交
+                    for ($i = 0; $i < $submitCount; $i++) {
+                        Submission::create([
                             'student_id' => $student->id,
                             'assignment_id' => $assignment->id,
-                        ],
-                        [
                             'file_path' => $filePath,
-                            'file_name' => $fileName,
+                            'file_name' => $i === 0 ? $fileName : "v{$i}_{$fileName}",
                             'file_size' => $fileSize,
                             'preview_image_path' => $previewPath,
                             'status' => 'pending',
                             'score' => $hasScore ? $gradeScores[$grades[array_rand($grades)]] : null,
                             'feedback' => $hasScore ? $this->getRandomFeedback() : null,
-                        ]
-                    );
+                        ]);
+                    }
                 }
             }
         }

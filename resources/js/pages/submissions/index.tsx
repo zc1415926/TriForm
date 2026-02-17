@@ -247,6 +247,7 @@ export default function SubmissionIndex() {
     const [selectedLesson, setSelectedLesson] = useState<Lesson | null>(null);
     const [selectedYear, setSelectedYear] = useState<string>('');
     const [loading, setLoading] = useState(false);
+    const [submissionCounts, setSubmissionCounts] = useState<Record<number, number>>({});
 
     // 模态框状态
     const [dialogOpen, setDialogOpen] = useState(false);
@@ -315,6 +316,25 @@ export default function SubmissionIndex() {
                     file: null,
                 }))
             );
+
+            // 加载每个作业的提交次数
+            if (data.student_id) {
+                const counts: Record<number, number> = {};
+                for (const assignment of assignmentsRes.data) {
+                    try {
+                        const countRes = await axios.get('/api/submissions/count', {
+                            params: { 
+                                student_id: data.student_id, 
+                                assignment_id: assignment.id 
+                            }
+                        });
+                        counts[assignment.id] = countRes.data.count;
+                    } catch (e) {
+                        counts[assignment.id] = 0;
+                    }
+                }
+                setSubmissionCounts(counts);
+            }
         } catch (error) {
             console.error('加载作业失败:', error);
         } finally {
@@ -411,6 +431,23 @@ export default function SubmissionIndex() {
         if (!hasFiles) {
             setDialogTitle('提示');
             setDialogMessage('请至少上传一个作业文件');
+            setDialogOpen(true);
+            return;
+        }
+
+        // 检查是否有作业已达到最大提交次数
+        const overLimitAssignments = data.assignments
+            .filter(assignment => assignment.file !== null)
+            .filter(assignment => (submissionCounts[parseInt(assignment.assignment_id)] || 0) >= 3);
+
+        if (overLimitAssignments.length > 0) {
+            const overLimitNames = overLimitAssignments
+                .map(a => assignments.find(as => as.id.toString() === a.assignment_id)?.name)
+                .filter(Boolean)
+                .join('、');
+            setDialogTitle('提交次数超限');
+            setDialogMessage(`以下作业已达到最大提交次数(3次)，请联系教师删除后再试：\n${overLimitNames}`);
+            setIsSuccessDialog(false);
             setDialogOpen(true);
             return;
         }
@@ -666,6 +703,14 @@ export default function SubmissionIndex() {
                                                                         {assignment.is_required && (
                                                                             <Badge variant="destructive" className="text-xs">
                                                                                 必须提交
+                                                                            </Badge>
+                                                                        )}
+                                                                        {data.student_id && (
+                                                                            <Badge 
+                                                                                variant={submissionCounts[assignment.id] >= 3 ? "destructive" : "secondary"} 
+                                                                                className="text-xs"
+                                                                            >
+                                                                                已提交 {submissionCounts[assignment.id] || 0}/3
                                                                             </Badge>
                                                                         )}
                                                                     </div>

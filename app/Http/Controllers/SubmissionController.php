@@ -280,40 +280,25 @@ class SubmissionController extends Controller
                 }
             }
 
-            // 检查是否已提交
-            $existingSubmission = Submission::where('student_id', $validated['student_id'])
+            // 检查已提交次数
+            $existingCount = Submission::where('student_id', $validated['student_id'])
                 ->where('assignment_id', $assignmentData['assignment_id'])
-                ->first();
+                ->count();
 
-            if ($existingSubmission) {
-                // 删除旧文件（使用 Storage facade 处理）
-                Storage::disk('public')->delete($existingSubmission->file_path);
-
-                // 删除旧预览图
-                if ($existingSubmission->preview_image_path) {
-                    Storage::disk('public')->delete($existingSubmission->preview_image_path);
-                }
-
-                // 更新提交记录
-                $existingSubmission->update([
-                    'file_path' => $filePath,
-                    'file_name' => $file->getClientOriginalName(),
-                    'file_size' => $file->getSize(),
-                    'preview_image_path' => $previewImagePath,
-                    'status' => 'pending',
-                ]);
-            } else {
-                // 创建新提交
-                Submission::create([
-                    'student_id' => $validated['student_id'],
-                    'assignment_id' => $assignmentData['assignment_id'],
-                    'file_path' => $filePath,
-                    'file_name' => $file->getClientOriginalName(),
-                    'file_size' => $file->getSize(),
-                    'preview_image_path' => $previewImagePath,
-                    'status' => 'pending',
-                ]);
+            if ($existingCount >= 3) {
+                return redirect()->back()->with('error', "作业「{$assignment->name}」已达到最大提交次数(3次)，请联系教师删除不需要的提交后再试");
             }
+
+            // 创建新提交记录
+            Submission::create([
+                'student_id' => $validated['student_id'],
+                'assignment_id' => $assignmentData['assignment_id'],
+                'file_path' => $filePath,
+                'file_name' => $file->getClientOriginalName(),
+                'file_size' => $file->getSize(),
+                'preview_image_path' => $previewImagePath,
+                'status' => 'pending',
+            ]);
         }
 
         return redirect()->back()->with('success', '作品提交成功');
@@ -422,10 +407,15 @@ class SubmissionController extends Controller
         ])->findOrFail($studentId);
 
         $submissions = $student->submissions;
-        $totalSubmissions = $submissions->count();
-        $scoredSubmissions = $submissions->whereNotNull('score');
-        $totalScore = $scoredSubmissions->sum('score');
-        $scoredCount = $scoredSubmissions->count();
+        // 按作业分组，取每个作业的最高分
+        $bestScores = $submissions->whereNotNull('score')
+            ->groupBy('assignment_id')
+            ->map(function ($assignmentSubmissions) {
+                return $assignmentSubmissions->max('score');
+            });
+        $totalSubmissions = $submissions->groupBy('assignment_id')->count(); // 作业数量
+        $scoredCount = $bestScores->count(); // 已评分的作业数量
+        $totalScore = $bestScores->sum(); // 所有作业最高分的总和
         $avgScore = $scoredCount > 0 ? round($totalScore / $scoredCount, 2) : 0;
 
         // 计算完成率
@@ -436,13 +426,13 @@ class SubmissionController extends Controller
             ? round(($totalSubmissions / $totalAssignments) * 100, 1)
             : 0;
 
-        // 成绩分布
+        // 成绩分布（基于最高分）
         $gradeDistribution = [
-            'G' => $scoredSubmissions->where('score', 12)->count(),
-            'A' => $scoredSubmissions->where('score', 10)->count(),
-            'B' => $scoredSubmissions->where('score', 8)->count(),
-            'C' => $scoredSubmissions->where('score', 6)->count(),
-            'O' => $scoredSubmissions->where('score', 0)->count(),
+            'G' => $bestScores->filter(fn ($score) => $score === 12)->count(),
+            'A' => $bestScores->filter(fn ($score) => $score === 10)->count(),
+            'B' => $bestScores->filter(fn ($score) => $score === 8)->count(),
+            'C' => $bestScores->filter(fn ($score) => $score === 6)->count(),
+            'O' => $bestScores->filter(fn ($score) => $score === 0)->count(),
         ];
 
         return response()->json([
@@ -502,17 +492,22 @@ class SubmissionController extends Controller
             ], 404);
         }
 
-        // 计算每个学生的成绩
+        // 计算每个学生的成绩（同一作业取最高分）
         $studentReports = $students->map(function ($student): array {
             $submissions = $student->submissions;
-            $scoredSubmissions = $submissions->whereNotNull('score');
-            $totalScore = $scoredSubmissions->sum('score');
-            $scoredCount = $scoredSubmissions->count();
+            // 按作业分组取最高分
+            $bestScores = $submissions->whereNotNull('score')
+                ->groupBy('assignment_id')
+                ->map(function ($assignmentSubmissions) {
+                    return $assignmentSubmissions->max('score');
+                });
+            $totalScore = $bestScores->sum();
+            $scoredCount = $bestScores->count();
 
             return [
                 'id' => $student->id,
                 'name' => $student->name,
-                'total_submissions' => $submissions->count(),
+                'total_submissions' => $submissions->groupBy('assignment_id')->count(),
                 'scored_submissions' => $scoredCount,
                 'total_score' => $totalScore,
                 'average_score' => $scoredCount > 0 ? round($totalScore / $scoredCount, 2) : 0,
@@ -528,15 +523,19 @@ class SubmissionController extends Controller
 
         // 班级统计
         $totalSubmissions = $students->sum(function ($student): int {
-            return $student->submissions->count();
+            return $student->submissions->groupBy('assignment_id')->count();
         });
 
         $totalScoredSubmissions = $students->sum(function ($student): int {
-            return $student->submissions->whereNotNull('score')->count();
+            return $student->submissions->whereNotNull('score')->groupBy('assignment_id')->count();
         });
 
         $classTotalScore = $students->sum(function ($student): int {
-            return $student->submissions->whereNotNull('score')->sum('score');
+            return $student->submissions->whereNotNull('score')
+                ->groupBy('assignment_id')
+                ->sum(function ($assignmentSubmissions) {
+                    return $assignmentSubmissions->max('score');
+                });
         });
 
         $averageScore = $totalScoredSubmissions > 0
@@ -574,10 +573,15 @@ class SubmissionController extends Controller
         ])->findOrFail($studentId);
 
         $submissions = $student->submissions;
-        $totalSubmissions = $submissions->count();
-        $scoredSubmissions = $submissions->whereNotNull('score');
-        $totalScore = $scoredSubmissions->sum('score');
-        $scoredCount = $scoredSubmissions->count();
+        // 按作业分组，取每个作业的最高分
+        $bestScores = $submissions->whereNotNull('score')
+            ->groupBy('assignment_id')
+            ->map(function ($assignmentSubmissions) {
+                return $assignmentSubmissions->max('score');
+            });
+        $totalSubmissions = $submissions->groupBy('assignment_id')->count();
+        $scoredCount = $bestScores->count();
+        $totalScore = $bestScores->sum();
         $avgScore = $scoredCount > 0 ? round($totalScore / $scoredCount, 2) : 0;
 
         // 计算完成率
@@ -588,13 +592,13 @@ class SubmissionController extends Controller
             ? round(($totalSubmissions / $totalAssignments) * 100, 1)
             : 0;
 
-        // 成绩分布
+        // 成绩分布（基于最高分）
         $gradeDistribution = [
-            'G' => $scoredSubmissions->where('score', 12)->count(),
-            'A' => $scoredSubmissions->where('score', 10)->count(),
-            'B' => $scoredSubmissions->where('score', 8)->count(),
-            'C' => $scoredSubmissions->where('score', 6)->count(),
-            'O' => $scoredSubmissions->where('score', 0)->count(),
+            'G' => $bestScores->filter(fn ($score) => $score === 12)->count(),
+            'A' => $bestScores->filter(fn ($score) => $score === 10)->count(),
+            'B' => $bestScores->filter(fn ($score) => $score === 8)->count(),
+            'C' => $bestScores->filter(fn ($score) => $score === 6)->count(),
+            'O' => $bestScores->filter(fn ($score) => $score === 0)->count(),
         ];
 
         $data = [
@@ -805,10 +809,15 @@ class SubmissionController extends Controller
         ])->findOrFail($student->id);
 
         $submissions = $student->submissions;
-        $totalSubmissions = $submissions->count();
-        $scoredSubmissions = $submissions->whereNotNull('score');
-        $totalScore = $scoredSubmissions->sum('score');
-        $scoredCount = $scoredSubmissions->count();
+        // 按作业分组，取每个作业的最高分
+        $bestScores = $submissions->whereNotNull('score')
+            ->groupBy('assignment_id')
+            ->map(function ($assignmentSubmissions) {
+                return $assignmentSubmissions->max('score');
+            });
+        $totalSubmissions = $submissions->groupBy('assignment_id')->count();
+        $scoredCount = $bestScores->count();
+        $totalScore = $bestScores->sum();
         $avgScore = $scoredCount > 0 ? round($totalScore / $scoredCount, 2) : 0;
 
         // 计算完成率
@@ -822,7 +831,7 @@ class SubmissionController extends Controller
         // 计算待提交作业数
         $pendingAssignments = $totalAssignments - $totalSubmissions;
 
-        // 成就系统
+        // 成就系统（基于最高分）
         $achievements = [
             [
                 'id' => 'first_submission',
@@ -843,7 +852,7 @@ class SubmissionController extends Controller
                 'name' => '完美作品',
                 'description' => '获得G等级评价',
                 'icon' => '👑',
-                'unlocked_at' => $scoredSubmissions->where('score', 12)->count() > 0 ? now()->toISOString() : null,
+                'unlocked_at' => $bestScores->filter(fn ($score) => $score === 12)->count() > 0 ? now()->toISOString() : null,
             ],
             [
                 'id' => 'all_completed',
@@ -901,6 +910,27 @@ class SubmissionController extends Controller
         return response()->json([
             'success' => true,
             'likes_count' => $submission->likes_count,
+        ]);
+    }
+
+    /**
+     * 获取学生某作业的提交次数
+     */
+    public function getSubmissionCount(Request $request): \Illuminate\Http\JsonResponse
+    {
+        $validated = $request->validate([
+            'student_id' => 'required|exists:students,id',
+            'assignment_id' => 'required|exists:assignments,id',
+        ]);
+
+        $count = Submission::where('student_id', $validated['student_id'])
+            ->where('assignment_id', $validated['assignment_id'])
+            ->count();
+
+        return response()->json([
+            'count' => $count,
+            'max_allowed' => 3,
+            'can_submit' => $count < 3,
         ]);
     }
 }
